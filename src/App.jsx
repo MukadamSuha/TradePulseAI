@@ -22,10 +22,14 @@ import {
 import {
   fetchCryptoMarkets,
   fetchStockQuote,
+  fetchUsdToInrRate,
   searchAndFetchStock,
   DEFAULT_ASSETS,
 } from "./services/marketApi";
 import { generateAISignal } from "./utils/indicators";
+
+const formatINR = (val) =>
+  `₹${Number(val || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 export default function App() {
   const [assets, setAssets] = useState([]);
@@ -37,9 +41,14 @@ export default function App() {
 
   const loadData = async () => {
     setLoading(true);
-    const cryptoData = await fetchCryptoMarkets();
+    const [cryptoData, usdToInr] = await Promise.all([
+      fetchCryptoMarkets(),
+      fetchUsdToInrRate(),
+    ]);
     const stockSymbols = DEFAULT_ASSETS.filter((a) => a.type === "stock").map((a) => a.symbol);
-    const stockData = await Promise.all(stockSymbols.map((sym) => fetchStockQuote(sym)));
+    const stockData = await Promise.all(
+      stockSymbols.map((sym) => fetchStockQuote(sym, null, usdToInr))
+    );
 
     const combined = [...(cryptoData || []), ...stockData].map((asset) => ({
       ...asset,
@@ -47,7 +56,6 @@ export default function App() {
     }));
 
     setAssets((prev) => {
-      // Keep any custom stocks the user previously searched
       const defaultIds = new Set(combined.map((a) => a.id));
       const custom = prev.filter((a) => !defaultIds.has(a.id));
       return [...custom, ...combined];
@@ -112,7 +120,7 @@ export default function App() {
               <Activity className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="font-bold text-lg tracking-tight">TradePulse AI</h1>
+              <h1 className="font-bold text-lg tracking-tight">TradePulse AI (INR ₹)</h1>
               <p className="text-xs text-slate-400">
                 Real-Time Market Analyzer & Signal Engine
               </p>
@@ -189,7 +197,7 @@ export default function App() {
 
                   <div className="text-right">
                     <div className="font-mono text-sm font-semibold">
-                      ${asset.price.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                      {formatINR(asset.price)}
                     </div>
                     <div className="flex items-center justify-end gap-2 mt-0.5">
                       <span
@@ -229,7 +237,7 @@ export default function App() {
                     </div>
                     <div className="flex items-baseline gap-3 mt-1">
                       <span className="text-3xl font-bold font-mono">
-                        ${activeAsset.price.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        {formatINR(activeAsset.price)}
                       </span>
                       <span
                         className={`text-sm font-semibold flex items-center gap-1 ${
@@ -290,9 +298,11 @@ export default function App() {
                       <YAxis
                         domain={["auto", "auto"]}
                         tick={{ fill: "#94a3b8", fontSize: 12 }}
-                        width={60}
+                        width={75}
+                        tickFormatter={(v) => `₹${v.toLocaleString("en-IN")}`}
                       />
                       <Tooltip
+                        formatter={(value) => [formatINR(value), "Price (INR)"]}
                         contentStyle={{
                           backgroundColor: "#0f172a",
                           borderColor: "#334155",
@@ -329,7 +339,7 @@ export default function App() {
                 <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
                   <p className="text-xs text-slate-400">SMA (20)</p>
                   <p className="text-xl font-bold font-mono mt-1">
-                    ${activeAsset.signal.sma20}
+                    {formatINR(activeAsset.signal.sma20)}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">Short-term trend</p>
                 </div>
