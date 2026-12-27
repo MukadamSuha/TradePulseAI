@@ -1,7 +1,7 @@
 /**
- * Free real-time market data service.
- * - Crypto: CoinGecko Free Public API (no key required)
- * - Stocks: Finnhub Free API (uses VITE_FINNHUB_API_KEY in .env) with fallback
+ * Free real-time market data service in Indian Rupees (INR).
+ * - Crypto: CoinGecko Free Public API with vs_currency=inr (no key required)
+ * - Stocks: Finnhub Free API converted to INR via live USD->INR exchange rate
  */
 
 const COINGECKO_BASE = "https://api.coingecko.com/api/v3";
@@ -15,13 +15,24 @@ export const DEFAULT_ASSETS = [
   { id: "TSLA", symbol: "TSLA", name: "Tesla Inc.", type: "stock" },
 ];
 
+export async function fetchUsdToInrRate() {
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    if (!res.ok) throw new Error("FX API error");
+    const data = await res.json();
+    return data.rates?.INR || 85.5;
+  } catch {
+    return 85.5; // Fallback USD -> INR rate
+  }
+}
+
 export async function fetchCryptoMarkets() {
   const ids = DEFAULT_ASSETS.filter((a) => a.type === "crypto")
     .map((a) => a.id)
     .join(",");
   try {
     const res = await fetch(
-      `${COINGECKO_BASE}/coins/markets?vs_currency=usd&ids=${ids}&order=market_cap_desc&sparkline=true&price_change_percentage=24h`
+      `${COINGECKO_BASE}/coins/markets?vs_currency=inr&ids=${ids}&order=market_cap_desc&sparkline=true&price_change_percentage=24h`
     );
     if (!res.ok) throw new Error("CoinGecko rate limit or error");
     const data = await res.json();
@@ -46,10 +57,10 @@ export async function fetchCryptoMarkets() {
   }
 }
 
-export async function fetchStockQuote(symbol, displayName = null) {
+export async function fetchStockQuote(symbol, displayName = null, usdToInr = 85.5) {
   const apiKey = import.meta.env.VITE_FINNHUB_API_KEY;
   if (!apiKey || apiKey === "your_finnhub_api_key_here") {
-    return generateMockStock(symbol, displayName);
+    return generateMockStock(symbol, displayName, usdToInr);
   }
   try {
     const res = await fetch(
@@ -57,8 +68,9 @@ export async function fetchStockQuote(symbol, displayName = null) {
     );
     if (!res.ok) throw new Error("Finnhub error");
     const q = await res.json();
-    if (!q.c) return generateMockStock(symbol, displayName);
+    if (!q.c) return generateMockStock(symbol, displayName, usdToInr);
 
+    const priceInr = Number((q.c * usdToInr).toFixed(2));
     return {
       id: symbol.toUpperCase(),
       symbol: symbol.toUpperCase(),
@@ -67,31 +79,28 @@ export async function fetchStockQuote(symbol, displayName = null) {
         DEFAULT_ASSETS.find((a) => a.symbol === symbol.toUpperCase())?.name ||
         symbol.toUpperCase(),
       type: "stock",
-      price: q.c,
+      price: priceInr,
       changePercent: q.dp || 0,
-      high24h: q.h || q.c,
-      low24h: q.l || q.c,
+      high24h: Number(((q.h || q.c) * usdToInr).toFixed(2)),
+      low24h: Number(((q.l || q.c) * usdToInr).toFixed(2)),
       volume: 0,
-      history: generatePriceSeries(q.c, 60, 0.012),
+      history: generatePriceSeries(priceInr, 60, 0.012),
       live: true,
     };
   } catch {
-    return generateMockStock(symbol, displayName);
+    return generateMockStock(symbol, displayName, usdToInr);
   }
 }
 
-/**
- * Search any stock by company name or ticker symbol (e.g. "Microsoft", "MSFT", "Amazon")
- * and return its live quote object ready for AI signal analysis.
- */
 export async function searchAndFetchStock(query) {
   const cleanQuery = query.trim();
   if (!cleanQuery) return null;
 
+  const usdToInr = await fetchUsdToInrRate();
   const apiKey = import.meta.env.VITE_FINNHUB_API_KEY;
   if (!apiKey || apiKey === "your_finnhub_api_key_here") {
     const sym = cleanQuery.toUpperCase().replace(/[^A-Z0-9.]/g, "").slice(0, 6) || "STOCK";
-    return generateMockStock(sym, cleanQuery);
+    return generateMockStock(sym, cleanQuery, usdToInr);
   }
 
   try {
@@ -108,9 +117,9 @@ export async function searchAndFetchStock(query) {
     const symbol = bestMatch?.symbol || cleanQuery.toUpperCase();
     const name = bestMatch?.description || cleanQuery.toUpperCase();
 
-    return await fetchStockQuote(symbol, name);
+    return await fetchStockQuote(symbol, name, usdToInr);
   } catch {
-    return generateMockStock(cleanQuery.toUpperCase(), cleanQuery);
+    return generateMockStock(cleanQuery.toUpperCase(), cleanQuery, usdToInr);
   }
 }
 
@@ -129,10 +138,11 @@ function generatePriceSeries(endPrice, points = 60, volatility = 0.015) {
   return series;
 }
 
-function generateMockStock(symbol, customName = null) {
-  const basePrices = { AAPL: 232.5, NVDA: 138.2, TSLA: 342.8, MSFT: 425.1, GOOGL: 185.4 };
+function generateMockStock(symbol, customName = null, usdToInr = 85.5) {
+  const basePricesUsd = { AAPL: 232.5, NVDA: 138.2, TSLA: 342.8, MSFT: 425.1, GOOGL: 185.4 };
   const upper = symbol.toUpperCase();
-  const base = basePrices[upper] || Number((80 + Math.random() * 250).toFixed(2));
+  const baseUsd = basePricesUsd[upper] || Number((80 + Math.random() * 250).toFixed(2));
+  const baseInr = Number((baseUsd * usdToInr).toFixed(2));
   const changePercent = Number(((Math.random() - 0.48) * 4.5).toFixed(2));
   return {
     id: upper,
@@ -142,12 +152,12 @@ function generateMockStock(symbol, customName = null) {
       DEFAULT_ASSETS.find((a) => a.symbol === upper)?.name ||
       upper,
     type: "stock",
-    price: base,
+    price: baseInr,
     changePercent,
-    high24h: Number((base * 1.02).toFixed(2)),
-    low24h: Number((base * 0.98).toFixed(2)),
+    high24h: Number((baseInr * 1.02).toFixed(2)),
+    low24h: Number((baseInr * 0.98).toFixed(2)),
     volume: 0,
-    history: generatePriceSeries(base, 60, 0.013),
+    history: generatePriceSeries(baseInr, 60, 0.013),
     live: false,
   };
 }
