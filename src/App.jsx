@@ -8,6 +8,7 @@ import {
   Activity,
   Brain,
   AlertTriangle,
+  Plus,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -18,13 +19,19 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
-import { fetchCryptoMarkets, fetchStockQuote, DEFAULT_ASSETS } from "./services/marketApi";
+import {
+  fetchCryptoMarkets,
+  fetchStockQuote,
+  searchAndFetchStock,
+  DEFAULT_ASSETS,
+} from "./services/marketApi";
 import { generateAISignal } from "./utils/indicators";
 
 export default function App() {
   const [assets, setAssets] = useState([]);
   const [selectedId, setSelectedId] = useState("bitcoin");
   const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState(null);
 
@@ -39,7 +46,12 @@ export default function App() {
       signal: generateAISignal(asset.history || [], asset.changePercent || 0),
     }));
 
-    setAssets(combined);
+    setAssets((prev) => {
+      // Keep any custom stocks the user previously searched
+      const defaultIds = new Set(combined.map((a) => a.id));
+      const custom = prev.filter((a) => !defaultIds.has(a.id));
+      return [...custom, ...combined];
+    });
     setLastUpdated(new Date().toLocaleTimeString());
     setLoading(false);
   };
@@ -49,6 +61,30 @@ export default function App() {
     const interval = setInterval(loadData, 60000);
     return () => clearInterval(interval);
   }, []);
+
+  const handleSearchStock = async (e) => {
+    e.preventDefault();
+    const query = search.trim();
+    if (!query) return;
+
+    setSearching(true);
+    const result = await searchAndFetchStock(query);
+    if (result) {
+      const analyzed = {
+        ...result,
+        signal: generateAISignal(result.history || [], result.changePercent || 0),
+      };
+      setAssets((prev) => {
+        const exists = prev.some((a) => a.id === analyzed.id);
+        return exists
+          ? prev.map((a) => (a.id === analyzed.id ? analyzed : a))
+          : [analyzed, ...prev];
+      });
+      setSelectedId(analyzed.id);
+      setSearch("");
+    }
+    setSearching(false);
+  };
 
   const filteredAssets = useMemo(() => {
     return assets.filter(
@@ -104,16 +140,26 @@ export default function App() {
       <main className="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Sidebar Watchlist */}
         <aside className="lg:col-span-4 space-y-4">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search BTC, ETH, AAPL, NVDA..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:outline-none focus:border-indigo-500"
-            />
-          </div>
+          <form onSubmit={handleSearchStock} className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Type any stock (e.g. Microsoft, MSFT)..."
+                className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={searching || !search.trim()}
+              className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-medium flex items-center gap-1 transition disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" />
+              {searching ? "..." : "Analyze"}
+            </button>
+          </form>
 
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-2 space-y-1.5">
             {filteredAssets.map((asset) => {
@@ -136,7 +182,9 @@ export default function App() {
                         {asset.type}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400">{asset.name}</p>
+                    <p className="text-xs text-slate-400 truncate max-w-[140px]">
+                      {asset.name}
+                    </p>
                   </div>
 
                   <div className="text-right">
